@@ -109,12 +109,12 @@ def repo_root():
 
 
 def default_client_dir(root):
-    """自动探测 Unity 工程：<root>/../../Unity/EFramework_Package/EF_Unity/Assets/NetApi/Generated。
+    """自动探测 Unity 工程：<root>/../../Unity/EFOrigin_EasyFramework/Assets/NetApi/Generated。
 
     找不到就返回 None —— 绝不能"猜一个路径然后创建它"，那样会安静地把代码写到平行目录里，
     而且工具还报成功（本脚本第一版就踩过：算成了 <root>/../Unity，于是生成了 D:/_Projects/CSharp/Unity/...）。
     """
-    unity_root = os.path.normpath(os.path.join(root, "..", "..", "Unity", "EFramework_Package", "EF_Unity"))
+    unity_root = os.path.normpath(os.path.join(root, "..", "..", "Unity", "EFOrigin_EasyFramework"))
     if not os.path.isdir(os.path.join(unity_root, "Assets")):
         return None
     return os.path.join(unity_root, "Assets", "NetApi", "Generated")

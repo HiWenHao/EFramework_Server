@@ -4,9 +4,9 @@
  * Author:        Alvin5100
  * CreationTime:  2026-10-23 18:45:00
  * ModifyAuthor:  Alvin5100
- * ModifyTime:    2026-10-23 18:50:00
+ * ModifyTime:    2026-12-08 14:24:35
  * ScriptVersion: 0.1
- * SyncedFrom:    EF_Unity/Packages/cn.efefef.net/Runtime/Kcp.cs (do not edit locally)
+ * SyncedFrom:    EFOrigin_EasyFramework/Packages/cn.efefef.net/Runtime/Kcp.cs (do not edit locally)
  * ===============================================
  *
  * KCP 是一个跑在 UDP 之上的可靠传输协议（ARQ）：以“快速重传 + 激进 RTO”换取比 TCP 更低的延迟，
@@ -74,47 +74,61 @@ namespace EasyFramework.Systems.Net
     public sealed class Kcp
     {
         // KCP 数据段（对应 kcp.c 的 IKCPSEG）
+        // KCP data segment (counterpart of kcp.c's IKCPSEG).
         private sealed class Segment
         {
             #region Fields
 
             // 会话标识
+            // Conversation id.
             public uint Conv;
 
             // 命令字
+            // Command type.
             public byte Cmd;
 
             // 分片序号：本段之后还剩几片（最后一片为 0）
+            // Fragment index: remaining fragments after this one (0 = last).
             public int Frg;
 
             // 发送时携带的接收窗口通告
+            // Receive-window advertisement carried on send.
             public int Wnd;
 
             // 发送时间戳（ACK 回显用于 RTT 采样）
+            // Send timestamp (echoed by ACK for RTT sampling).
             public uint Ts;
 
             // 序号
+            // Sequence number.
             public uint Sn;
 
             // 发送时携带的 snd_una（对端可据此清理）
+            // snd_una carried on send (peer uses it to release buffers).
             public uint Una;
 
             // 数据长度
+            // Data length.
             public int Len;
 
-            // 下次重传的时间点
-            public int ResendTs;
+            // 下次重传的时间点（32 位时间戳，与 KCP 官方 IUINT32 一致，支持自然回绕）
+            // Next retransmit time (32-bit timestamp, wraps like KCP's IUINT32).
+            public uint ResendTs;
 
             // 该段当前的重传超时
+            // Current retransmission timeout for this segment.
             public int Rto;
 
             // 被冗余 ACK 跳过的次数
+            // Times skipped by duplicate ACKs.
             public int FastAck;
 
             // 已传输次数
+            // Number of transmissions.
             public int Xmit;
 
             // 段数据
+            // Segment data.
             public byte[] Data;
 
             #endregion
@@ -123,42 +137,55 @@ namespace EasyFramework.Systems.Net
         #region Fields
 
         // nodelay 模式下的最小 RTO(ms)
+        // Minimum RTO in nodelay mode (ms).
         private const int RtoNdl = 30;
 
         // 普通模式最小 RTO(ms)
+        // Minimum RTO in normal mode (ms).
         private const int RtoMin = 100;
 
         // 默认 RTO(ms)
+        // Default RTO (ms).
         private const int RtoDef = 200;
 
         // 最大 RTO(ms)
+        // Maximum RTO (ms).
         private const int RtoMax = 60000;
 
         // 默认发送窗口(段数)
+        // Default send window (segments).
         private const int WndSnd = 32;
 
         // 默认接收窗口(段数)
+        // Default receive window (segments).
         private const int WndRcv = 32;
 
         // 默认 MTU
+        // Default MTU.
         private const int MtuDef = 1400;
 
         // KCP 段头长度
+        // KCP segment header size.
         private const int Overhead = 24;
 
         // 默认内部更新间隔(ms)
+        // Default internal update interval (ms).
         private const int IntervalDef = 100;
 
         // 超过该重传次数判定链路死亡
+        // Link considered dead beyond this retransmit count.
         private const int DeadLinkDef = 20;
 
         // 窗口探测初始间隔(ms)
+        // Initial window-probe interval (ms).
         private const int ProbeInit = 7000;
 
         // 窗口探测最大间隔(ms)
+        // Maximum window-probe interval (ms).
         private const int ProbeLimit = 120000;
 
         // 待发送 ACK 队列上限
+        // Pending-ACK queue cap.
         private const int AckListMax = 512;
 
         private const int AskSend = 1;
@@ -168,9 +195,11 @@ namespace EasyFramework.Systems.Net
         private readonly uint _conv;
 
         // 下层发送出口（UDP / WX 等）
+        // Lower-layer send sink (UDP / WX, etc.).
         private readonly Action<byte[], int> _output;
 
         // 段对象池：KCP 段是热路径上的高频分配，池化避免 GC 抖动
+        // Segment pool: KCP segments are hot-path allocations, pooled to avoid GC churn.
         private readonly Queue<Segment> _segPool = new Queue<Segment>();
 
         // 配置 / Config
@@ -182,28 +211,38 @@ namespace EasyFramework.Systems.Net
         private int _interval = IntervalDef;
 
         // 0 = 关闭快速重传
+        // 0 disables fast retransmit.
         private int _fastresend;
 
         // 1 = 关闭拥塞控制
+        // 1 disables congestion control.
         private int _nocwnd;
 
         private int _deadLink = DeadLinkDef;
 
         // 发送状态 / Send state
         // 最小未确认序号
+        // Smallest unacknowledged sequence number.
         private uint _sndUna;
 
         // 下一个待分配序号
+        // Next sequence number to allocate.
         private uint _sndNxt;
 
         // 拥塞窗口(段数)
+        // Congestion window (segments).
         private int _cwnd = 1;
 
         // 对端通告的接收窗口
+        // Peer-advertised receive window.
         private uint _rmtWnd = WndRcv;
+        // 是否已收到对端窗口通告。未收到前 _rmtWnd 仍是默认常量（32），
+        // 不能用于限制首包发送——否则首包大消息（配置 snd=256）会被误拒。
+        private bool _rmtWndAdvertised;
 
         // 接收状态 / Receive state
         // 下一个期望接收的序号
+        // Next expected receive sequence number.
         private uint _rcvNxt;
 
         // RTT 估计 / RTT estimation
@@ -213,18 +252,23 @@ namespace EasyFramework.Systems.Net
 
         // 队列 / Queues
         // 待发送(未入窗口)
+        // Pending send (not yet in the window).
         private readonly LinkedList<Segment> _sndQueue = new LinkedList<Segment>();
 
         // 已发待确认
+        // Sent but unacknowledged.
         private readonly LinkedList<Segment> _sndBuf = new LinkedList<Segment>();
 
         // 收到但未拼齐
+        // Received but not yet reassembled.
         private readonly LinkedList<Segment> _rcvBuf = new LinkedList<Segment>();
 
         // 已拼齐待用户读取
+        // Reassembled and awaiting user read.
         private readonly LinkedList<Segment> _rcvQueue = new LinkedList<Segment>();
 
         // 待发送 ACK（sn/ts 成对）
+        // Pending ACKs (sn/ts pairs).
         private readonly List<uint> _ackList = new List<uint>();
 
         // 探测与统计 / Probe & stats
@@ -233,11 +277,13 @@ namespace EasyFramework.Systems.Net
         private long _tsProbe;
 
         // 下次 flush 的时刻(TickCount)
+        // Next flush time (TickCount).
         private long _tsFlushNext;
 
         private bool _updated;
 
         // 链路死亡标记
+        // Link-dead flag.
         private bool _dead;
 
         // 复用缓冲区：避免每次 Flush 分配 / Reused buffer: no per-flush allocation
@@ -279,13 +325,16 @@ namespace EasyFramework.Systems.Net
         #region Methods
 
         // 当前时间（TickCount，与 kcp.c 的 iclock 一致按 32 位回绕处理）
+        // Current time (TickCount, 32-bit wrap like kcp.c's iclock).
         private static long Now() => Environment.TickCount & 0xFFFFFFFFL;
 
         // 回绕安全的差值
+        // Wrap-safe difference.
         private static int Itimediff(uint later, uint earlier) => (int)(later - earlier);
 
         // 回绕安全的「是否已到达」判定：current 是否已到达或越过 tsFlush
         // （差值落在半个 32 位周期内视为「已到达」，避免 Now() 每 49.7 天回绕时卡死）
+        // Wrap-safe 'reached' test: whether current has reached/passed tsFlush.
         private static bool TimeReached(long current, long tsFlush)
         {
             uint diff = (uint)(current - tsFlush);
@@ -293,6 +342,7 @@ namespace EasyFramework.Systems.Net
         }
 
         // 小端序读取 uint32
+        // Read a little-endian uint32.
         private static uint ReadUInt32(byte[] data, int offset)
         {
             return (uint)data[offset] | ((uint)data[offset + 1] << 8) | ((uint)data[offset + 2] << 16) |
@@ -300,12 +350,14 @@ namespace EasyFramework.Systems.Net
         }
 
         // 小端序读取 uint16
+        // Read a little-endian uint16.
         private static int ReadUInt16(byte[] data, int offset)
         {
             return data[offset] | (data[offset + 1] << 8);
         }
 
         // 小端序写入 uint32
+        // Write a little-endian uint32.
         private static void WriteUInt32(byte[] data, int offset, uint value)
         {
             data[offset] = (byte)value;
@@ -315,6 +367,7 @@ namespace EasyFramework.Systems.Net
         }
 
         // 小端序写入 uint16
+        // Write a little-endian uint16.
         private static void WriteUInt16(byte[] data, int offset, int value)
         {
             data[offset] = (byte)value;
@@ -322,6 +375,7 @@ namespace EasyFramework.Systems.Net
         }
 
         // 接收窗口剩余空间（通告给对端）
+        // Free receive-window space (advertised to the peer).
         private int SegmentSpaceFree()
         {
             int free = _rcvWnd - _rcvQueue.Count;
@@ -329,12 +383,14 @@ namespace EasyFramework.Systems.Net
         }
 
         // 取段（优先从池中取，避免热路径分配）
+        // Rent a segment, preferring the pool to avoid hot-path allocation.
         private Segment RentSegment()
         {
             return _segPool.Count > 0 ? _segPool.Dequeue() : new Segment();
         }
 
         // 归还段到池
+        // Return a segment to the pool.
         private void ReturnSegment(Segment seg)
         {
             // 池已满，直接丢弃
@@ -343,6 +399,7 @@ namespace EasyFramework.Systems.Net
         }
 
         // 按序号有序插入接收缓冲，重复序号直接丢弃
+        // Insert into the receive buffer in sequence order, dropping duplicates.
         private void InsertRcvBuf(Segment seg)
         {
             var node = _rcvBuf.First;
@@ -378,6 +435,7 @@ namespace EasyFramework.Systems.Net
         }
 
         // 计算下一段完整消息的长度（Recv 前检查缓冲区用）
+        // Peek the next complete message size (used before Recv).
         private int PeekSize()
         {
             if (_rcvQueue.Count == 0) return -1;
@@ -409,6 +467,7 @@ namespace EasyFramework.Systems.Net
         }
 
         // 处理对端 una：清理已确认段
+        // Handle the peer's una: release acknowledged segments.
         private void ParseUna(uint una)
         {
             if (Itimediff(una, _sndUna) <= 0) return;
@@ -434,6 +493,7 @@ namespace EasyFramework.Systems.Net
         }
 
         // 处理 ACK：RTT 采样 / 精确清理发送缓冲 / 冗余计数 / 推进 snd_una
+        // Handle an ACK: RTT sampling, exact send-buffer cleanup, fast-ack counting, snd_una advance.
         private void ParseAck(uint sn, uint ts)
         {
             if (Itimediff(sn, _sndUna) < 0 || Itimediff(sn, _sndNxt) >= 0) return;
@@ -495,6 +555,7 @@ namespace EasyFramework.Systems.Net
         }
 
         // 记录一个待发送 ACK
+        // Record a pending ACK.
         private void AckPush(uint sn, uint ts)
         {
             // 队列满，丢弃（对端会重传，代价是多余重传）
@@ -504,6 +565,7 @@ namespace EasyFramework.Systems.Net
         }
 
         // 核心刷新：发送窗口内数据 / 重传超时段 / 快重传 / ACK / 探测
+        // Core flush: windowed sends, timed-out retransmits, fast retransmit, ACKs and probes.
         private void Flush(long current)
         {
             // 1. 窗口允许时把 snd_queue 移入 snd_buf
@@ -539,14 +601,14 @@ namespace EasyFramework.Systems.Net
                     needsend = true;
                     seg.Xmit++;
                     seg.Rto = _rxRto;
-                    seg.ResendTs = (int)(current + seg.Rto + Math.Min(seg.Rto, _interval));
+                    seg.ResendTs = (uint)current + (uint)(seg.Rto + Math.Min(seg.Rto, _interval));
                 }
-                else if (current - seg.ResendTs >= 0)
+                else if (Itimediff((uint)current, seg.ResendTs) >= 0)
                 {
                     needsend = true;
                     seg.Xmit++;
                     seg.Rto += Math.Max(seg.Rto >> 3, RtoMin);
-                    seg.ResendTs = (int)(current + seg.Rto);
+                    seg.ResendTs = (uint)current + (uint)seg.Rto;
                     if (seg.Xmit >= _deadLink) _dead = true;
                 }
                 else if (_fastresend > 0 && seg.FastAck >= _fastresend)
@@ -554,7 +616,7 @@ namespace EasyFramework.Systems.Net
                     needsend = true;
                     seg.Xmit++;
                     seg.FastAck = 0;
-                    seg.ResendTs = (int)(current + seg.Rto);
+                    seg.ResendTs = (uint)current + (uint)seg.Rto;
                 }
 
                 if (!needsend) continue;
@@ -565,7 +627,8 @@ namespace EasyFramework.Systems.Net
                 seg.Una = _rcvNxt;
 
                 int need = Overhead + seg.Len;
-                if (ptr + need > _mtu)
+                // ptr==0 时无可冲刷内容，跳过调用，避免缩 MTU 后首个超大在途段触发空 UDP 包
+                if (ptr > 0 && ptr + need > _mtu)
                 {
                     _output(buffer, ptr);
                     ptr = 0;
@@ -705,6 +768,17 @@ namespace EasyFramework.Systems.Net
             if (mtu is < 50 or > 1500) throw new ArgumentOutOfRangeException(nameof(mtu));
             _mtu = mtu;
             _mss = _mtu - Overhead;
+
+            // flushBuffer 在 Flush 中按首次的 _mtu 分配一次；这里改变 MTU 必须重建，否则：
+            //   调大 MTU → 边界判断用新 _mtu、写入落在旧尺寸 buffer → BlockCopy 越界；
+            //   调小 MTU → 队列里已有按旧 mss 分片的段，seg.Len 可能 > 新 mss → 同样越界。
+            // 因此 buffer 尺寸取 max(新 MTU, 在途最大段长 + Overhead)，保证已入队段也能写出。
+            int required = _mtu;
+            for (var node = _sndQueue.First; node != null; node = node.Next)
+                required = Math.Max(required, node.Value.Len + Overhead);
+            for (var node = _sndBuf.First; node != null; node = node.Next)
+                required = Math.Max(required, node.Value.Len + Overhead);
+            _flushBuffer = new byte[required];
         }
 
         /// <summary>
@@ -732,8 +806,11 @@ namespace EasyFramework.Systems.Net
             int fragmentCount = count <= _mss ? 1 : (count + _mss - 1) / _mss;
             if (fragmentCount > 255) return -2;
 
-            // 对端窗口放不下
-            if (fragmentCount > _rcvWnd) return -3;
+            // 发送分片上限应取发送窗口与对端窗口的较小值（对齐 kcp.c 的 min(snd_wnd, rmt_wnd)）。
+            // 原实现误用本地接收窗口 _rcvWnd：调小 RcvWnd 而 SndWnd 保持较大时，大消息会被错误拒绝。
+            // 未收到对端窗口通告前，_rmtWnd 仍是默认常量 32，不能据此拒绝首包——用 _sndWnd 兜底。
+            int sendWindow = _rmtWndAdvertised ? Math.Min(_sndWnd, (int)_rmtWnd) : _sndWnd;
+            if (fragmentCount > sendWindow) return -3;
 
             int remaining = count;
             int srcOffset = offset;
@@ -799,6 +876,29 @@ namespace EasyFramework.Systems.Net
         }
 
         /// <summary>
+        /// 丢弃接收队列中的下一条完整消息（含其所有分片），用于超长帧无法放入缓冲时解除队头阻塞。
+        /// <para>Discard the next complete message (all fragments) from the receive queue.</para>
+        /// </summary>
+        /// <returns>丢弃的字节数；无完整消息返回 -1<para>Bytes discarded; -1 when no complete message</para></returns>
+        public int DiscardNext()
+        {
+            if (_rcvQueue.Count == 0) return -1;
+            if (PeekSize() < 0) return -1; // 分片未收齐，不能丢弃半条消息
+
+            int discarded = 0;
+            while (_rcvQueue.Count > 0)
+            {
+                var seg = _rcvQueue.First.Value;
+                _rcvQueue.RemoveFirst();
+                discarded += seg.Len;
+                ReturnSegment(seg);
+                if (seg.Frg == 0) break; // 与 Recv 一致：Frg==0 是末片
+            }
+
+            return discarded;
+        }
+
+        /// <summary>
         /// 投喂下端收到的 UDP 数据（KCP 在此完成分片重排 / 确认处理）。
         /// <para>Feed raw UDP bytes in (KCP handles reordering and ack processing here).</para>
         /// </summary>
@@ -833,6 +933,7 @@ namespace EasyFramework.Systems.Net
                     return -3;
 
                 _rmtWnd = (uint)wnd;
+                _rmtWndAdvertised = true;
                 ParseUna(una);
 
                 switch (cmd)

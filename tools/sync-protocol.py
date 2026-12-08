@@ -23,10 +23,11 @@ import sys
 FILES = ["Kcp.cs", "MessagePipe.cs", "NetOpcode.cs", "NetProtocolException.cs"]
 
 MARKER = b" * SyncedFrom:"
+MARKER_LINE = re.compile(rb" \* SyncedFrom:[^\r\n]*\r?\n")
 ANCHOR = b" * ScriptVersion: 0.1"
 
 # 默认值只为本机开箱可用；其它环境用 --package 或 EF_NET_PACKAGE 覆盖
-DEFAULT_PACKAGE = r"D:/_Projects/Unity/EFramework_Package/EF_Unity/Packages/cn.efefef.net"
+DEFAULT_PACKAGE = r"D:/_Projects/Unity/EFOrigin_EasyFramework/Packages/cn.efefef.net"
 ENV_PACKAGE = "EF_NET_PACKAGE"
 
 # 目标目录相对仓库根，随 checkout 位置变化，故从脚本自身位置推导
@@ -43,18 +44,22 @@ def repo_root():
 
 
 def add_marker(data, name):
-    """在版本号行之后插入同步来源标注，保留原有 CRLF 换行。"""
-    if MARKER in data:
-        return data
+    """规范化同步来源标注：先剥离旧标注（工程迁移后路径会失效），再按当前包路径重写。
 
+    Normalize the source marker: strip any previous one (paths go stale after a
+    Unity project move), then rewrite it against the current package path.
+    """
     idx = data.find(ANCHOR)
     if idx < 0:
         raise SystemExit(f"anchor not found in {name}")
 
+    # 先移除旧标注再插入，避免换工程后残留 EF_Unity/... 的失效路径
+    data = MARKER_LINE.sub(b"", data)
+    idx = data.find(ANCHOR)
     line_end = data.find(b"\n", idx) + 1
     note = (
         MARKER
-        + b"    EF_Unity/Packages/cn.efefef.net/Runtime/"
+        + b"    EFOrigin_EasyFramework/Packages/cn.efefef.net/Runtime/"
         + name.encode("utf-8")
         + b" (do not edit locally)\r\n"
     )

@@ -58,7 +58,7 @@ dotnet run --project tests/EFramework.Tests -- probe 127.0.0.1 7777 "alice:17945
 
 **步骤**
 
-1. Unity 打开 `D:/_Projects/Unity/EFramework_Package/EF_Unity`（2022.3.62f2）。
+1. Unity 打开 `D:/_Projects/Unity/EFOrigin_EasyFramework`（2022.3.62f2）。
    首次打开会编译，先确认 Console **没有红色报错**——有错就先解决编译，面板不会出现。
 2. 任意场景按 **Play**。面板会自动出现在左上角（`[RuntimeInitializeOnLoadMethod]` 自动挂载，不用拖组件、不用改场景）。
 3. 面板填 `host=127.0.0.1`、`port=7777`（与服务端 `--port` 一致），token 留空（服务端未开鉴权时）。

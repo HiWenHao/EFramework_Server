@@ -6,7 +6,7 @@
  * ModifyAuthor:  Alvin5100
  * ModifyTime:    2026-10-26 18:10:00
  * ScriptVersion: 0.1
- * SyncedFrom:    EF_Unity/Packages/cn.efefef.net/Runtime/NetProtocolException.cs (do not edit locally)
+ * SyncedFrom:    EFOrigin_EasyFramework/Packages/cn.efefef.net/Runtime/NetProtocolException.cs (do not edit locally)
  * ===============================================
  */
 
