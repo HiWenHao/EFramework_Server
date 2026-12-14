@@ -81,6 +81,7 @@ namespace EasyFramework.Server.Sessions
         private int _rateWindowMessages;
         private double _rateWindowStart;
         private long _droppedMessages;
+        private long _droppedOversizedMessages;
         private double _lastReceiveTime;
         private long _receivedDatagrams;
         private long _receivedMessages;
@@ -162,6 +163,12 @@ namespace EasyFramework.Server.Sessions
         /// <para>Messages dropped by the inbound rate limit</para>
         /// </summary>
         public long DroppedMessages => _droppedMessages;
+
+        /// <summary>
+        /// 累计因超过接收缓冲上限被丢弃的消息数（超长帧防线）
+        /// <para>Messages dropped for exceeding the receive buffer cap (oversized-frame guard)</para>
+        /// </summary>
+        public long DroppedOversizedMessages => _droppedOversizedMessages;
 
         /// <summary>
         /// 是否已关闭
@@ -282,7 +289,26 @@ namespace EasyFramework.Server.Sessions
                 // 下一条完整消息大于缓冲：扩容后重试，消息仍留在 KCP 队列，不会丢
                 if (size == -3)
                 {
-                    _kcpRecvBuffer = new byte[_kcpRecvBuffer.Length * 2];
+                    int next = _kcpRecvBuffer.Length * 2;
+
+                    // 扩容必须有上限：恶意/损坏的超长帧会指数扩容直至 OOM
+                    if (_limits.MaxReceiveBufferSize > 0 && next > _limits.MaxReceiveBufferSize)
+                    {
+                        _droppedOversizedMessages++;
+
+                        // 立即丢弃而不是每拍重试：留在队列会队头阻塞后续所有消息
+                        int discarded = _kcp.DiscardNext();
+                        if (_logger?.IsEnabled(LogLevel.Warn) == true)
+                        {
+                            _logger.Warn($"[SESSION {SessionId}] oversized message dropped " +
+                                         $"(limit {_limits.MaxReceiveBufferSize}B, discarded {discarded}B)");
+                        }
+
+                        if (discarded < 0) break; // 分片未收齐，等后续分片到齐再处理
+                        continue;
+                    }
+
+                    _kcpRecvBuffer = new byte[next];
                     continue;
                 }
 

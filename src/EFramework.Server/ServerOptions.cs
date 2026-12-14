@@ -119,6 +119,20 @@ namespace EasyFramework.Server
         public int MaxMessagesPerSecond { get; set; } = 512;
 
         /// <summary>
+        /// 单会话单条消息的接收缓冲上限（字节，0 表示不限制）
+        /// <para>Per-session per-message receive buffer cap in bytes (0 disables the cap)</para>
+        /// </summary>
+        /// <remarks>
+        /// KCP 会为一条超长消息连续扩容接收缓冲（默认翻倍策略）。没有上限时，恶意客户端发一条
+        /// 阶段性收齐的超长帧即可让每个会话各吃几十 MB 直到 OOM。4MB 对齐客户端
+        /// <c>NetworkSession.MaxRecvBufferSize</c> 的默认值，远超任何合法业务消息。
+        /// <para>KCP keeps doubling the receive buffer for one oversized message. Without a cap, a malicious
+        /// client can make every session eat tens of MB toward OOM with one giant frame. 4MB matches the
+        /// client-side default and far exceeds any legitimate business message.</para>
+        /// </remarks>
+        public int MaxReceiveBufferSize { get; set; } = 4 * 1024 * 1024;
+
+        /// <summary>
         /// 日志阈值
         /// <para>Logging threshold</para>
         /// </summary>
@@ -146,6 +160,8 @@ namespace EasyFramework.Server
                 throw new ArgumentOutOfRangeException(nameof(MaxSendBacklogSegments), MaxSendBacklogSegments, "Backlog cap must be >= 0 (0 disables it).");
             if (MaxMessagesPerSecond < 0)
                 throw new ArgumentOutOfRangeException(nameof(MaxMessagesPerSecond), MaxMessagesPerSecond, "Message rate cap must be >= 0 (0 disables it).");
+            if (MaxReceiveBufferSize < 0)
+                throw new ArgumentOutOfRangeException(nameof(MaxReceiveBufferSize), MaxReceiveBufferSize, "Receive buffer cap must be >= 0 (0 disables it).");
             if (string.IsNullOrWhiteSpace(BindAddress))
                 throw new ArgumentException("Bind address must not be empty.", nameof(BindAddress));
         }

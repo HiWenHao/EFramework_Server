@@ -35,6 +35,15 @@ namespace EasyFramework.Server.Sessions
         /// </summary>
         public int MaxMessagesPerSecond { get; }
 
+        /// <summary>
+        /// 单条入站消息的接收缓冲上限（字节，&lt;=0 表示不限制）。
+        /// 超过的消息直接丢弃并计数，防止恶意/损坏的超长帧把缓冲指数扩容直至 OOM。
+        /// <para>Per-message receive buffer cap in bytes (&lt;=0 disables it). Oversized messages are
+        /// dropped and counted, preventing a malicious/corrupt giant frame from doubling the buffer
+        /// up to OOM.</para>
+        /// </summary>
+        public int MaxReceiveBufferSize { get; }
+
         #endregion
 
         #region Methods
@@ -45,10 +54,12 @@ namespace EasyFramework.Server.Sessions
         /// </summary>
         /// <param name="maxSendBacklogSegments">出站积压上限（段）<para>Outbound backlog cap in segments</para></param>
         /// <param name="maxMessagesPerSecond">入站速率上限（条/秒）<para>Inbound rate cap per second</para></param>
-        public SessionLimits(int maxSendBacklogSegments, int maxMessagesPerSecond)
+        /// <param name="maxReceiveBufferSize">单条消息接收缓冲上限（字节）<para>Per-message receive buffer cap in bytes</para></param>
+        public SessionLimits(int maxSendBacklogSegments, int maxMessagesPerSecond, int maxReceiveBufferSize)
         {
             MaxSendBacklogSegments = maxSendBacklogSegments;
             MaxMessagesPerSecond = maxMessagesPerSecond;
+            MaxReceiveBufferSize = maxReceiveBufferSize;
         }
 
         #endregion

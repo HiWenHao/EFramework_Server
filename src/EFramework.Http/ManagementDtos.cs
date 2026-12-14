@@ -130,6 +130,12 @@ namespace EasyFramework.Http
         /// </summary>
         public long Dropped { get; set; }
 
+        /// <summary>
+        /// 因超过接收缓冲上限被丢弃的消息数（超长帧防线）
+        /// <para>Messages dropped for exceeding the receive buffer cap (oversized-frame guard)</para>
+        /// </summary>
+        public long DroppedOversized { get; set; }
+
         #endregion
     }
 }

@@ -29,6 +29,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 
 namespace EasyFramework.Systems.Net
 {
@@ -324,9 +325,12 @@ namespace EasyFramework.Systems.Net
 
         #region Methods
 
-        // 当前时间（TickCount，与 kcp.c 的 iclock 一致按 32 位回绕处理）
-        // Current time (TickCount, 32-bit wrap like kcp.c's iclock).
-        private static long Now() => Environment.TickCount & 0xFFFFFFFFL;
+        // 当前时间（单调时钟，进程启动起算的毫秒数；与 kcp.c 的 iclock 一致按 32 位回绕处理）
+        // Current time (monotonic clock in ms since process start; 32-bit wrap like kcp.c's iclock).
+        // 不用 Environment.TickCount：它在 Windows 上约 15.6ms 精度且跨进程不单调，会让 RTT 采样呈阶梯状。
+        private static readonly Stopwatch Clock = Stopwatch.StartNew();
+
+        private static long Now() => Clock.ElapsedMilliseconds & 0xFFFFFFFFL;
 
         // 回绕安全的差值
         // Wrap-safe difference.
@@ -378,7 +382,9 @@ namespace EasyFramework.Systems.Net
         // Free receive-window space (advertised to the peer).
         private int SegmentSpaceFree()
         {
-            int free = _rcvWnd - _rcvQueue.Count;
+            // 乱序缓冲里的段同样占用接收侧空间，只扣 _rcvQueue 会通告出比实际可用更大的窗口，
+            // 对端据此持续发包而这些包必然被丢弃
+            int free = _rcvWnd - _rcvQueue.Count - _rcvBuf.Count;
             return free < 0 ? 0 : free;
         }
 
@@ -420,7 +426,15 @@ namespace EasyFramework.Systems.Net
             if (node == null) _rcvBuf.AddLast(seg);
             else _rcvBuf.AddBefore(node, seg);
 
-            // 连续前缀移入待读队列
+            MoveRcvBufToQueue();
+        }
+
+        // 把乱序缓冲中已连续的段移入待读队列。
+        // 窗口满或序号不连续时会留在 _rcvBuf 里，因此窗口释放（Recv / DiscardNext / WndSize）后必须重试，
+        // 否则这些段永远不会再进队列。
+        // Move the contiguous prefix of the out-of-order buffer into the readable queue.
+        private void MoveRcvBufToQueue()
+        {
             while (_rcvBuf.Count > 0)
             {
                 var head = _rcvBuf.First.Value;
@@ -471,6 +485,9 @@ namespace EasyFramework.Systems.Net
         private void ParseUna(uint una)
         {
             if (Itimediff(una, _sndUna) <= 0) return;
+            // una 越过 _sndNxt 意味着对端确认了本端尚未发出的序号（伪造或对端实现错误）。照此清理会把 _sndUna
+            // 推到 _sndNxt 之后，之后 ParseAck 的区间校验会丢弃所有合法 ACK，连接将永久停摆。
+            if (Itimediff(una, _sndNxt) > 0) return;
 
             var node = _sndBuf.First;
             while (node != null)
@@ -756,6 +773,9 @@ namespace EasyFramework.Systems.Net
             if (rcv <= 0) return;
             _rcvWnd = rcv;
             if (_rcvWnd < 1) _rcvWnd = 1;
+
+            // 窗口放大后，之前因窗口满而滞留在乱序缓冲里的段可以移入队列了
+            MoveRcvBufToQueue();
         }
 
         /// <summary>
@@ -872,6 +892,8 @@ namespace EasyFramework.Systems.Net
                 if (seg.Frg == 0) break;
             }
 
+            MoveRcvBufToQueue();
+
             return recovered;
         }
 
@@ -894,6 +916,8 @@ namespace EasyFramework.Systems.Net
                 ReturnSegment(seg);
                 if (seg.Frg == 0) break; // 与 Recv 一致：Frg==0 是末片
             }
+
+            MoveRcvBufToQueue();
 
             return discarded;
         }

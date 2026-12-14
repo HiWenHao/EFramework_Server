@@ -337,6 +337,37 @@ namespace EFramework.Tests.Tests
                     "pong after the rate window resets", 3000);
             });
 
+            runner.Run("Oversized message is dropped and does not head-of-line block", () =>
+            {
+                // 8KB 上限：初始缓冲 4xMTU ≈ 5.6KB，扩容一次到 11.2KB 即被拦下
+                using var fixture = new ServerFixture(options => options.MaxReceiveBufferSize = 8 * 1024);
+                using var client = new ProtocolClient("127.0.0.1", fixture.Port, 1);
+
+                // 1) 建会话并确认正常通信
+                client.Send(NetOpcode.Ping, 0, BitConverter.GetBytes(1L));
+                client.WaitFor(NetOpcode.Pong);
+
+                // 2) 发一条超上限的 Echo（payload 约 64KB > 8KB）
+                string giant = new string('x', 64 * 1024);
+                client.Send(EchoReqOpcode, 50, Json.Serialize(new TestEchoReq { Content = giant }));
+
+                // 3) 超长帧被丢弃后，后续小消息必须仍然畅通（无队头阻塞）
+                client.Send(NetOpcode.Ping, 0, BitConverter.GetBytes(2L));
+                NetPacket pong2 = client.WaitFor(packet => packet.Opcode == NetOpcode.Pong &&
+                                                          packet.PayloadLength >= 8 &&
+                                                          BitConverter.ToInt64(packet.Payload, 0) == 2L,
+                    "pong after the oversized frame was dropped", 5000);
+
+                // 4) 会话存活、超长帧计入丢弃计数（计数在泵线程更新，从泵线程读取才是一致视图）
+                Assert.Equal(1, fixture.Server.SessionCount, "the session must survive the oversized frame");
+                long droppedOversized = fixture.Server.PostAsync<long>(server =>
+                {
+                    IReadOnlyList<NetSession> sessions = server.Sessions;
+                    return sessions.Count > 0 ? sessions[0].DroppedOversizedMessages : 0;
+                }).Result;
+                Assert.True(droppedOversized >= 1, $"the oversized drop must be counted, got {droppedOversized}");
+            });
+
             runner.Run("Outbound backlog cap closes an unresponsive session", () =>
             {
                 using var fixture = new ServerFixture(options => options.MaxSendBacklogSegments = 2);

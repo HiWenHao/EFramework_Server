@@ -111,6 +111,7 @@ namespace EasyFramework.Http
                         Sent = session.SentMessages,
                         WaitSnd = session.WaitSnd,
                         Dropped = session.DroppedMessages,
+                        DroppedOversized = session.DroppedOversizedMessages,
                     };
                 }
 
